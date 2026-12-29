@@ -173,3 +173,12 @@ SOFTWARE.
   Runner 构建脚本 `scripts/build-runner.sh`，构建时保留其 LICENSE。
 - **Poki**（https://github.com/JosssphZhou/poki）：仅参考其技术路线
   （WDA runner + 本机回环 + 屏幕变化校验），未复制其品牌素材。
+
+- **idevice**（https://github.com/jkcoxson/idevice，固定 rev
+  b907d7887b8c71290970c94972ece1dc1d1bbe6a）：MIT 许可证。launcher 的
+  RemotePairing/RSD/DDI 挂载/testmanagerd 协议层复用该 Rust 库，
+  以静态库形式链接进主 App。其传递依赖（tokio、rustls/ring、plist 等）
+  各按其许可证（MIT/Apache-2.0 等）。
+- **DeveloperDiskImage**（https://github.com/doronz88/DeveloperDiskImage）：
+  Personalized DDI 文件由 App 运行时下载缓存，不随 IPA 分发；DDI 本体为
+  Apple 开发者磁盘镜像，按 Apple 条款使用。
