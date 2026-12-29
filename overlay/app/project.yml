@@ -219,6 +219,11 @@ targetTemplates:
       # The watch app rides inside the iPhone app and is installed with it.
       - target: DshWatch${edition}
     preBuildScripts:
+      # PocketFish Lab launcher (Rust static lib): pairing/DDI/Runner launch.
+      - name: Build launcher (Rust)
+        basedOnDependencyAnalysis: false
+        script: |
+          bash "$SRCROOT/../scripts/build-launcher.sh"
       # The mainland edition's release build writes the service's code into the metadata of the
       # pictures it hands on (Views/AIMark.swift). Without FISH_POCKET_CONTENT_PRODUCER those would
       # name the app instead, so the build stops here; Debug builds and the other edition go on.
@@ -463,8 +468,8 @@ targetTemplates:
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIcon-Pink AppIcon-Mint AppIcon-Violet AppIcon-Sticker AppIcon-Geometric AppIcon-Pixel AppIcon-Whale AppIcon-WordPixel AppIcon-WordPoster AppIcon-WordMono
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         HEADER_SEARCH_PATHS: ["$(SRCROOT)/../vendor/nodejs-mobile/ios/include/node", "$(SRCROOT)/../vendor/libgit2/ios-arm64/include", "$(SRCROOT)/../native/ios-native", "$(SRCROOT)/../native/root", "$(SRCROOT)/../native/aec3/include", "$(SRCROOT)/DshIOS/LinuxSandbox/Vendor", "$(SRCROOT)/DshIOS/Vendor/ish/include", "$(SRCROOT)/DshIOS/Vendor/ish/include/ish"]
-        LIBRARY_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/DshIOS/Vendor/ish/libs"]
-        OTHER_LDFLAGS: ["$(inherited)", "-lish_emu", "-lish", "-lfakefs", "-lsqlite3", "-lz"]
+        LIBRARY_SEARCH_PATHS: ["$(inherited)", "$(SRCROOT)/DshIOS/Vendor/ish/libs", "$(SRCROOT)/../launcher/target/aarch64-apple-ios/release"]
+        OTHER_LDFLAGS: ["$(inherited)", "-lish_emu", "-lish", "-lfakefs", "-lsqlite3", "-lz", "-lpocketfish_launcher", "-framework", "SystemConfiguration"]
         # Lets SwiftUI read the addon's capability table (DshNativeCapabilities.h).
         SWIFT_OBJC_BRIDGING_HEADER: "$(SRCROOT)/DshIOS/DshIOS-Bridging-Header.h"
         GCC_PREPROCESSOR_DEFINITIONS: ["$(inherited)", "DSH_GIT_LINKED=1", "DSH_IMAGE_LINKED=1", "DSH_IOS_NATIVE_LINKED=1", "ISH_INTERNAL=1", "GUEST_ARM64=1"]
