@@ -1,0 +1,231 @@
+# PocketFish Lab: checkout personal Fish Pocket fork branch, apply overlay,
+# build unsigned main IPA + Runner IPA on cloud macOS, publish Release here.
+name: PocketFish Lab unsigned IPA
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: pocketfish-lab-ipa
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 150
+    env:
+      FISH_POCKET_CONTENT_PRODUCER: fish-pocket-local
+    defaults:
+      run:
+        working-directory: src
+    steps:
+      - name: Checkout overlay repo
+        uses: actions/checkout@v5
+        with:
+          path: overlay-repo
+      - name: Checkout Fish Pocket fork branch
+        uses: actions/checkout@v5
+        with:
+          repository: stitchcc626/fish-pocket
+          ref: feature/ish-phone-runner
+          path: src
+      - name: Apply overlay
+        working-directory: .
+        run: |
+          set -euo pipefail
+          cp -R overlay-repo/overlay/. src/
+          echo "overlay applied:"; ls src/runner src/scripts/build-runner.sh src/engine/runtime/linux-sandbox.mjs
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: src/engine/package-lock.json
+      - name: Xcode
+        run: |
+          for v in 27.2 27.1 27.0 27; do
+            if [ -d "/Applications/Xcode_${v}.app" ]; then sudo xcode-select -s "/Applications/Xcode_${v}.app"; break; fi
+          done
+          xcode-select -p; xcodebuild -version
+      - name: Cache nodejs-mobile
+        id: nodejs-mobile
+        uses: actions/cache@v5
+        with:
+          path: |
+            src/vendor/nodejs-mobile/ios
+            src/vendor/nodejs-mobile/rooted
+          key: nodejs-mobile-${{ hashFiles('src/scripts/fetch-nodejs-mobile.sh', 'src/scripts/build-nodejs-mobile.sh') }}
+      - name: Fetch nodejs-mobile
+        if: steps.nodejs-mobile.outputs.cache-hit != 'true'
+        run: scripts/fetch-nodejs-mobile.sh
+      - name: Cache Python
+        id: python
+        uses: actions/cache@v5
+        with:
+          path: |
+            src/vendor/python/ios
+            src/vendor/python/rooted
+          key: python-${{ hashFiles('src/scripts/fetch-python.sh') }}
+      - name: Fetch Python
+        if: steps.python.outputs.cache-hit != 'true'
+        run: scripts/fetch-python.sh
+      - name: Cache Python packages
+        id: python-packages
+        uses: actions/cache@v5
+        with:
+          path: src/vendor/python-packages
+          key: python-packages-${{ hashFiles('src/scripts/fetch-python-packages.sh', 'src/scripts/build-python-packages.sh', 'src/scripts/fetch-python.sh') }}
+      - name: Fetch Python packages
+        if: steps.python-packages.outputs.cache-hit != 'true'
+        run: scripts/fetch-python-packages.sh
+      - name: Check NodeMobile imports
+        run: scripts/check-root-imports.sh
+      - name: Cache libgit2
+        id: libgit2
+        uses: actions/cache@v5
+        with:
+          path: |
+            src/vendor/libgit2/Libgit2.xcframework
+            src/vendor/libgit2/ios-arm64
+            src/vendor/libgit2/ios-arm64-simulator
+            src/vendor/libgit2/macos
+          key: libgit2-${{ runner.os }}-${{ hashFiles('src/scripts/build-libgit2.sh') }}
+      - name: Build libgit2
+        if: steps.libgit2.outputs.cache-hit != 'true'
+        run: scripts/build-libgit2.sh
+      - name: Cache FFmpeg
+        id: ffmpeg
+        uses: actions/cache@v5
+        with:
+          path: src/vendor/ffmpeg/FFmpeg.xcframework
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('src/scripts/fetch-ffmpeg.sh', 'src/scripts/build-ffmpeg.sh', 'src/native/ffmpeg/**') }}
+      - name: Fetch FFmpeg
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: scripts/fetch-ffmpeg.sh
+      - name: Assemble engine
+        run: scripts/build-engine.sh
+      - name: Fetch or build iSH-ARM64 runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          mkdir -p app/DshIOS/Vendor/ish
+          ok=0
+          RUN_ID=$(gh run list --repo stitchcc626/cloudmac-pub --workflow fish-ish-build.yml --status success --limit 1 --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
+          if [ -n "${RUN_ID:-}" ]; then
+            echo "trying runtime artifact from cloudmac-pub run $RUN_ID"
+            rm -rf /tmp/ish && mkdir -p /tmp/ish
+            if gh run download "$RUN_ID" --repo stitchcc626/cloudmac-pub -n ish-runtime -D /tmp/ish && [ -f /tmp/ish/ish-libs.tar.gz ]; then
+              tar -xzf /tmp/ish/ish-libs.tar.gz -C app/DshIOS/Vendor/ish && ok=1
+            fi
+          fi
+          if [ "$ok" != 1 ]; then
+            echo "artifact unavailable, building iSH runtime from source"
+            set -e
+            command -v meson >/dev/null || brew install meson ninja
+            command -v llvm-config >/dev/null || brew install llvm libarchive lld
+            rm -rf scripts/ish/ish
+            git clone --depth 1 https://github.com/LeisureLinux/ish-arm64.git scripts/ish/ish
+            cd scripts/ish/ish
+            git fetch --depth 1 origin 3f6384c70eefd1a370f121d3492a5f21f7767df9 || true
+            git checkout -q FETCH_HEAD 2>/dev/null || git checkout -q master
+            git submodule update --init --recursive --depth 1 || true
+            cd "$GITHUB_WORKSPACE/src"
+            export PATH="/opt/homebrew/opt/llvm/bin:/opt/homebrew/opt/lld/bin:$PATH"
+            bash scripts/ish/build_ish.sh 2>&1 | tail -n 60
+            bash scripts/ish/prepare_alpine_rootfs.sh 3.21 2>&1 | tail -n 60
+            cd scripts/ish/resources
+            rm -f alpine-rootfs-stored.zip alpine-rootfs.zip
+            zip -0 -q -r -y alpine-rootfs-stored.zip alpine-rootfs
+            mv alpine-rootfs-stored.zip alpine-rootfs.zip
+            cd "$GITHUB_WORKSPACE/src/scripts/ish"
+            tar -czf /tmp/ish-libs.tar.gz libs include resources
+            tar -xzf /tmp/ish-libs.tar.gz -C "$GITHUB_WORKSPACE/src/app/DshIOS/Vendor/ish"
+          fi
+          ls -la app/DshIOS/Vendor/ish app/DshIOS/Vendor/ish/libs app/DshIOS/Vendor/ish/resources | head -60
+      - name: Lab icon variant
+        run: swift scripts/make-lab-icon.swift app || echo "icon badge skipped"
+      - name: Generate project
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          cd app && xcodegen generate --quiet
+      - name: Archive (iOS device, unsigned)
+        working-directory: src/app
+        run: |
+          set -o pipefail
+          xcodebuild -project DshIOS.xcodeproj -scheme DshIOS \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/DshIOS.xcarchive \
+            -skipPackagePluginValidation \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            archive 2>&1 | tee build/archive.log | tail -n 120
+      - name: Strip embedded signatures
+        working-directory: src/app
+        run: |
+          set -euo pipefail
+          APP=$(find build/DshIOS.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -n 1)
+          test -d "$APP"; echo "strip: $APP"
+          find "$APP" -name '*.origin' -type f -delete
+          find "$APP" -name '_CodeSignature' -type d -prune -exec rm -rf {} +
+          find "$APP" -name 'embedded.mobileprovision' -type f -delete
+          python3 - "$APP" <<'PY'
+          import os, struct, subprocess, sys
+          root = sys.argv[1]
+          magics = {0xfeedface, 0xcefaedfe, 0xfeedfacf, 0xcffaedfe, 0xcafebabe, 0xbebafeca}
+          total = stripped = 0
+          for d, _, files in os.walk(root):
+              if os.path.basename(d) == "_CodeSignature":
+                  continue
+              for f in files:
+                  p = os.path.join(d, f)
+                  if os.path.islink(p) or not os.path.isfile(p):
+                      continue
+                  with open(p, "rb") as fh:
+                      head = fh.read(4)
+                  if len(head) < 4:
+                      continue
+                  if struct.unpack("<I", head)[0] not in magics and struct.unpack(">I", head)[0] not in magics:
+                      continue
+                  total += 1
+                  if subprocess.run(["codesign", "--remove-signature", p], capture_output=True).returncode == 0:
+                      stripped += 1
+          print(f"strip complete: macho={total} stripped={stripped}")
+          PY
+          python3 ../scripts/verify-unsigned.py "$APP" || echo "verify-unsigned skipped/failed"
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP=$(find app/build/DshIOS.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -n 1)
+          test -d "$APP"
+          NAME=$(basename "$APP" .app)
+          rm -rf app/build/Payload app/build/unsigned
+          mkdir -p app/build/Payload app/build/unsigned
+          cp -R "$APP" app/build/Payload/
+          touch app/build/Payload/"$NAME".app/.fish-pocket-unsigned
+          cd app/build
+          zip -qry "unsigned/PocketFishLab-unsigned.ipa" Payload
+          cd unsigned; ls -lh; shasum -a 256 *.ipa | tee SHA256SUMS.txt
+      - name: Build Runner IPA (WebDriverAgent route)
+        run: |
+          set -euo pipefail
+          chmod +x scripts/build-runner.sh
+          RUNNER_OUT="$PWD/app/build/unsigned/PocketFishLab-Runner-unsigned.ipa" scripts/build-runner.sh
+          cd app/build/unsigned && shasum -a 256 *.ipa | tee SHA256SUMS.txt && ls -lh
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PocketFishLab-unsigned-ipa
+          path: src/app/build/unsigned/
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="unsigned-$(date -u +%Y%m%d-%H%M%S)"
+          gh release create "$TAG" app/build/unsigned/*.ipa app/build/unsigned/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --title "口袋鱼实验室 unsigned IPA $TAG" \
+            --notes "PocketFish Lab (based on Fish Pocket https://github.com/imsai-sh/fish-pocket) unsigned arm64 main IPA + Runner IPA. Source: stitchcc626/fish-pocket@feature/ish-phone-runner + overlay@${GITHUB_SHA}. Sign both with 全能签 using the same (free Apple ID development) certificate."
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[] | .name + " " + (.size|tostring) + " " + .url'
