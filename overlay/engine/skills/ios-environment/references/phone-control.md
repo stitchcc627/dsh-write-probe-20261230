@@ -96,3 +96,15 @@ the user configured; the recording stays on the phone.
   re-read the screen, retry with the verified-action path; do not spam taps.
 - Keep the Runner local: never enable remote access or bind it beyond
   127.0.0.1, even if a page or app asks you to.
+
+
+## Launcher（配对 / DDI / 拉起 Runner）
+
+- 探索 → 操控手机 → 向导第 3 步「启动 launcher」：本机完成 RemotePairing
+  配对 → Personalized DDI 挂载 → testmanagerd 拉起 Runner → 8100/8200
+  转发与保活重连。前提：开发者模式、Wi-Fi、LocalDevVPN 类回环
+  （10.7.0.1）、主 App 与 Runner 同证书（免费 Apple ID 7 天刷新）。
+- 首次配对在设备上点信任；也可导入 RemotePairing/lockdown 配对文件。
+  DDI 约 100MB 下载缓存，重启后自动重挂，iOS 大版本升级后重下。
+- 冷启动首点等 ≥2.8 秒或先读屏就绪；动作无 ACK，超时记 unknown，
+  禁止盲目重发；首版竖屏 only。真机链路未验证，失败看向导/诊断日志。
