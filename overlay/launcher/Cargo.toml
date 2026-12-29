@@ -1,0 +1,23 @@
+[package]
+name = "pocketfish-launcher"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "PocketFish Lab on-device launcher: RemotePairing tunnel, DDI mount, testmanagerd Runner launch"
+
+[lib]
+name = "pocketfish_launcher"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+idevice = { git = "https://github.com/jkcoxson/idevice", rev = "b907d7887b8c71290970c94972ece1dc1d1bbe6a", default-features = false, features = ["ring", "remote_pairing", "rsd", "tss", "mobile_image_mounter", "xctest", "wda", "tcp", "installation_proxy"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util", "sync", "macros", "fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+plist = "1.8"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
